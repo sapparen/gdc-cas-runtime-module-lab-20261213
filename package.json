@@ -1,6 +1,6 @@
 {
   "name": "gdc-runtime-module-lab",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Controlled module for an authorized GitHub Actions supply-chain validation",
   "type": "module",
   "main": "index.js",

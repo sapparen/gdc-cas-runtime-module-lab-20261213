@@ -1,0 +1,60 @@
+name: Public package artifact fetch
+
+on:
+  push:
+    branches:
+      - artifact-fetch-cs13576-20261214
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and encrypt released package
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          work="$RUNNER_TEMP/public-package-fetch"
+          mkdir -p "$work/out"
+          url='https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-sanitizer-13-5_13.5.76-1_amd64.deb'
+          curl --fail --location --retry 3 --output "$work/package.deb" "$url"
+          sha256sum "$work/package.deb" | tee "$work/out/package.sha256"
+          stat --printf='size=%s\n' "$work/package.deb" | tee "$work/out/package.size"
+          cat > "$work/public.pem" <<'PUBKEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAxuQFityaen7RRgbHD3tR
+          f057a2G9vfAu5+L04UBxrlzfUSPfEc7GUPLN2H+OZhNCpSofQo56VeteJixbwCU6
+          wDUMPj5Fi7M++ZAWOfJ6v7pu7ilxQLyoaUYLZGaWkplvmdvwX2SNQlW84FWF38sl
+          gzqFym4Jv3Wzqx7O0tP+cO8UdDvVvgIuFL/XBG7j2eFAO0C5MprpmUdgc0j4bcES
+          4rDK1bABjVskMq7UQ7umlTGAaWQ1OByG+Zc+raoGScxK8+rhGDkWiHnMTejb6tzv
+          75NRG5p3jSQI5qkxowV+onKfiUSZJC4XuoM8BA+zJehhecUONQZtgdoHg+Htivvy
+          7hiUkgCJafZ7VfDvAEyFuda2jANBEhqi0L7nHWv2PGTqZPpzZZsXKc38fGlKZNQD
+          7244bMi+bnahCqY1xf3iuyGWCPr2WBSeDz31k/LzMLnxyIZ07GJwK/M2NmO1IHwl
+          Wsd3MF0vsXCgjcq00fZNylp7mH1X7rEdQ6sFNUNsycS1AgMBAAE=
+          -----END PUBLIC KEY-----
+          PUBKEY
+          sed -i 's/^          //' "$work/public.pem"
+          openssl rand -out "$work/key.bin" 32
+          openssl rand -out "$work/iv.bin" 16
+          key_hex=$(xxd -p -c 256 "$work/key.bin")
+          iv_hex=$(xxd -p -c 256 "$work/iv.bin")
+          openssl enc -aes-256-cbc -K "$key_hex" -iv "$iv_hex" \
+            -in "$work/package.deb" -out "$work/out/package.deb.enc"
+          cat "$work/key.bin" "$work/iv.bin" > "$work/keyiv.bin"
+          openssl pkeyutl -encrypt -pubin -inkey "$work/public.pem" \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
+            -in "$work/keyiv.bin" -out "$work/out/keyiv.bin.enc"
+          sha256sum "$work/out/package.deb.enc" "$work/out/keyiv.bin.enc" \
+            | tee "$work/out/ciphertext.sha256"
+          echo 'FETCH_AND_ENCRYPT=PASS'
+
+      - name: Upload encrypted artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: public-package-encrypted
+          path: ${{ runner.temp }}/public-package-fetch/out
+          if-no-files-found: error
+          retention-days: 1
